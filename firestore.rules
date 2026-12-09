@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function myRole() {
+      return get(/databases/$(db)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function isAdmin() { return signedIn() && myRole() in ['subadmin', 'superadmin']; }
+
+    // Users: a person can create only their own plain customer profile with 0 coins.
+    // Coins, roles and agent links are changed only by Cloud Functions (admin SDK).
+    match /users/{uid} {
+      allow read: if signedIn() && (
+        request.auth.uid == uid ||
+        isAdmin() ||
+        (myRole() == 'agent' && resource.data.agentId == request.auth.uid)
+      );
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'customer'
+        && request.resource.data.coins == 0
+        && request.resource.data.keys().hasOnly(['email', 'role', 'coins', 'agentId', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    // Public match list; written only by the admin backend.
+    match /events/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Bets and coin transactions are created by Cloud Functions only.
+    match /bets/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+    match /transactions/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
